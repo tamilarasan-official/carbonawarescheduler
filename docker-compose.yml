@@ -1,0 +1,194 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15
+    container_name: carbon-scheduler-db
+    environment:
+      POSTGRES_DB: carbon_scheduler
+      POSTGRES_USER: carbon_user
+      POSTGRES_PASSWORD: carbon_password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql
+    ports:
+      - "5432:5432"
+    networks:
+      - carbon-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U carbon_user -d carbon_scheduler"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Redis Cache
+  redis:
+    image: redis:7-alpine
+    container_name: carbon-scheduler-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - carbon-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Backend API
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: carbon-scheduler-backend
+    environment:
+      - DATABASE_URL=postgresql://carbon_user:carbon_password@postgres:5432/carbon_scheduler
+      - REDIS_URL=redis://redis:6379
+      - ELECTRICITY_MAPS_API_KEY=${ELECTRICITY_MAPS_API_KEY}
+      - WATTTIME_API_KEY=${WATTTIME_API_KEY}
+      - WATTTIME_USERNAME=${WATTTIME_USERNAME}
+      - WATTTIME_PASSWORD=${WATTTIME_PASSWORD}
+      - SECRET_KEY=${SECRET_KEY:-dev-secret-key}
+      - PROMETHEUS_URL=http://prometheus:9090
+      - GRAFANA_URL=http://grafana:3000
+      - GRAFANA_API_KEY=${GRAFANA_API_KEY}
+    ports:
+      - "5000:5000"
+    volumes:
+      - ./backend:/app
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - carbon-network
+    restart: unless-stopped
+
+  # Frontend Dashboard
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: carbon-scheduler-frontend
+    environment:
+      - REACT_APP_API_URL=http://localhost:5000
+      - REACT_APP_WS_URL=http://localhost:5000
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+    networks:
+      - carbon-network
+    restart: unless-stopped
+
+  # Prometheus Monitoring
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: carbon-scheduler-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+      - ./monitoring/prometheus/rules:/etc/prometheus/rules
+      - prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/etc/prometheus/console_libraries'
+      - '--web.console.templates=/etc/prometheus/consoles'
+      - '--storage.tsdb.retention.time=200h'
+      - '--web.enable-lifecycle'
+    networks:
+      - carbon-network
+    restart: unless-stopped
+
+  # Grafana Visualization
+  grafana:
+    image: grafana/grafana:latest
+    container_name: carbon-scheduler-grafana
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_PASSWORD:-admin}
+      - GF_USERS_ALLOW_SIGN_UP=false
+    ports:
+      - "3001:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/dashboards:/etc/grafana/provisioning/dashboards
+      - ./monitoring/grafana/datasources:/etc/grafana/provisioning/datasources
+    depends_on:
+      - prometheus
+    networks:
+      - carbon-network
+    restart: unless-stopped
+
+  # Nginx Reverse Proxy
+  nginx:
+    image: nginx:alpine
+    container_name: carbon-scheduler-nginx
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf
+      - ./nginx/ssl:/etc/nginx/ssl
+    depends_on:
+      - frontend
+      - backend
+    networks:
+      - carbon-network
+    restart: unless-stopped
+
+  # Carbon Data Collector (Background Service)
+  carbon-collector:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.collector
+    container_name: carbon-scheduler-collector
+    environment:
+      - DATABASE_URL=postgresql://carbon_user:carbon_password@postgres:5432/carbon_scheduler
+      - REDIS_URL=redis://redis:6379
+      - ELECTRICITY_MAPS_API_KEY=${ELECTRICITY_MAPS_API_KEY}
+      - WATTTIME_API_KEY=${WATTTIME_API_KEY}
+      - WATTTIME_USERNAME=${WATTTIME_USERNAME}
+      - WATTTIME_PASSWORD=${WATTTIME_PASSWORD}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - carbon-network
+    restart: unless-stopped
+
+  # Model Trainer (Background Service)
+  model-trainer:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.trainer
+    container_name: carbon-scheduler-trainer
+    environment:
+      - DATABASE_URL=postgresql://carbon_user:carbon_password@postgres:5432/carbon_scheduler
+      - REDIS_URL=redis://redis:6379
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - carbon-network
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:
+  prometheus_data:
+  grafana_data:
+
+networks:
+  carbon-network:
+    driver: bridge

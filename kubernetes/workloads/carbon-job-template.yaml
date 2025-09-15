@@ -1,0 +1,80 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: carbon-job-{{ .Values.jobId }}
+  namespace: carbon-scheduler
+  labels:
+    app: carbon-scheduler
+    job-id: "{{ .Values.jobId }}"
+    region: "{{ .Values.region }}"
+    carbon-aware: "true"
+  annotations:
+    carbon-scheduler/job-name: "{{ .Values.jobName }}"
+    carbon-scheduler/priority: "{{ .Values.priority }}"
+    carbon-scheduler/scheduled-at: "{{ .Values.scheduledAt }}"
+spec:
+  ttlSecondsAfterFinished: 3600
+  backoffLimit: 3
+  activeDeadlineSeconds: {{ .Values.deadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        app: carbon-scheduler
+        job-id: "{{ .Values.jobId }}"
+        region: "{{ .Values.region }}"
+    spec:
+      restartPolicy: Never
+      containers:
+      - name: carbon-job
+        image: "{{ .Values.image | default 'busybox:latest' }}"
+        command: {{ .Values.command | default '["sleep", "3600"]' }}
+        resources:
+          requests:
+            cpu: "{{ .Values.cpuCores }}"
+            memory: "{{ .Values.memoryGB }}Gi"
+          limits:
+            cpu: "{{ .Values.cpuCores }}"
+            memory: "{{ .Values.memoryGB }}Gi"
+        env:
+        - name: JOB_ID
+          value: "{{ .Values.jobId }}"
+        - name: JOB_NAME
+          value: "{{ .Values.jobName }}"
+        - name: REGION
+          value: "{{ .Values.region }}"
+        - name: CARBON_AWARE
+          value: "true"
+        - name: CARBON_INTENSITY
+          value: "{{ .Values.carbonIntensity }}"
+        - name: RENEWABLE_PERCENTAGE
+          value: "{{ .Values.renewablePercentage }}"
+        volumeMounts:
+        {{- if .Values.storageGB }}
+        - name: storage
+          mountPath: /data
+        {{- end }}
+      {{- if .Values.storageGB }}
+      volumes:
+      - name: storage
+        emptyDir:
+          sizeLimit: "{{ .Values.storageGB }}Gi"
+      {{- end }}
+      nodeSelector:
+        region: "{{ .Values.region }}"
+        cloud: "{{ .Values.provider }}"
+      tolerations:
+      - key: carbon-aware
+        operator: Equal
+        value: "true"
+        effect: NoSchedule
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - matchExpressions:
+              - key: region
+                operator: In
+                values: ["{{ .Values.region }}"]
+              - key: carbon-grade
+                operator: In
+                values: ["{{ .Values.carbonGrade }}"]

@@ -1,0 +1,24 @@
+# Carbon-Aware Scheduler Environment Configuration
+
+# ElectricityMaps API Configuration
+# Get your API token from: https://electricitymaps.com/
+ELECTRICITYMAPS_API_TOKEN=your_electricitymaps_api_token_here
+
+# WattTime API Configuration  
+# Register at: https://www.watttime.org/
+WATTTIME_USERNAME=your_watttime_username
+WATTTIME_PASSWORD=your_watttime_password
+
+# Database Configuration (optional - uses SQLite by default)
+DATABASE_URL=sqlite:///carbon_scheduler.db
+
+# Flask Configuration
+SECRET_KEY=your-secret-key-here
+FLASK_ENV=development
+FLASK_DEBUG=true
+
+# Cache Configuration
+CARBON_DATA_CACHE_TTL=300
+
+# Logging
+LOG_LEVEL=INFO
